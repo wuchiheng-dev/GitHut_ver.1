@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>賓果賓果｜開獎分析</title>
+<style>
+:root{--red:#ed211b;--muted:#f0f1f2;--ink:#25282b;--line:#e2e4e6;--sub:#777}
+*{box-sizing:border-box}body{margin:0;background:#f7f8fa;color:var(--ink);font-family:Arial,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:#fff;border-bottom:1px solid var(--line);padding:22px max(18px,calc((100% - 1500px)/2))}
+h1{font-size:25px;margin:0 0 7px}header p{margin:0;color:var(--sub);font-size:14px}
+main{max-width:1580px;margin:20px auto;padding:0 16px}
+.toolbar,.panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:18px}
+.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+button,.file-label{border:0;border-radius:8px;padding:10px 15px;background:#24282c;color:#fff;cursor:pointer;font-size:14px}
+button.secondary,.file-label{background:#e9ecef;color:#25282b}
+.status{font-size:13px;color:#666;flex:1;min-width:200px}
+.section-title{font-size:19px;margin:22px 0 12px}
+.draw-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.draw-card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 15px 15px;min-width:0}
+.draw-head{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:14px;font-size:16px;font-weight:700}
+.draw-date{font-weight:400;color:#777;white-space:nowrap}
+.ball-grid{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px}
+.ball{aspect-ratio:1;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--muted);color:#c5c9cd;font-weight:700;font-size:clamp(10px,1vw,15px)}
+.ball.hit{background:var(--red);color:#fff}
+.panel h3{margin:0 0 12px;font-size:17px}
+.stats-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.stat{border:1px solid var(--line);border-radius:9px;padding:12px}
+.stat strong{display:block;font-size:23px;margin-top:5px}
+.number-pills{display:flex;gap:7px;flex-wrap:wrap}
+.pill{border-radius:20px;background:#f0f1f2;padding:7px 11px;font-weight:700}
+.pill.hot{background:#ffebe9;color:#d51e18}
+.pill.cold{background:#eaf1f8;color:#315b80}
+.small{font-size:12px;color:#777;line-height:1.6}
+textarea{width:100%;min-height:120px;border:1px solid var(--line);border-radius:8px;padding:10px;font:13px/1.5 monospace}
+input[type=file]{display:none}
+@media(max-width:1000px){.draw-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.draw-grid{grid-template-columns:1fr}.ball-grid{gap:5px}.ball{font-size:12px}.draw-card{padding:13px}.draw-head{font-size:15px}}
+</style>
+</head>
+<body>
+<header><h1>賓果賓果｜開獎結果與統計分析</h1><p>GitHub Pages 靜態網頁版｜無需 Render、無需自備伺服器</p></header>
+<main>
+<div class="toolbar">
+<button id="refresh">重新載入資料</button>
+<label class="file-label" for="upload">匯入 JSON / CSV</label><input id="upload" type="file" accept=".json,.csv,.txt">
+<button class="secondary" id="toggleImport">手動貼上資料</button>
+<div class="status" id="status">正在讀取開獎資料…</div>
+</div>
+<div id="importBox" class="panel" hidden>
+<h3>手動匯入開獎資料</h3>
+<p class="small">可貼上 JSON 陣列，或 CSV。每期至少包含期別、日期及 20 個不重複的 1～80 號碼。匯入內容只保存在目前瀏覽器，不會自動更新 GitHub 公開資料。</p>
+<textarea id="paste" placeholder='JSON 範例：[{"期別":"115062777","日期":"2026-11-06","號碼":[1,12,18,...]}]'></textarea>
+<p><button id="importPaste">載入貼上資料</button> <button class="secondary" id="clearLocal">清除本機匯入資料</button></p>
+</div>
+<h2 class="section-title">近 10 期開獎結果</h2>
+<div id="draws" class="draw-grid"></div>
+<h2 class="section-title">近 10 期號碼統計</h2>
+<div class="panel">
+<div class="stats-grid" id="summary"></div>
+<h3 style="margin-top:18px">出現次數較高的號碼</h3><div class="number-pills" id="hot"></div>
+<h3 style="margin-top:18px">近 10 期未出現或較少出現的號碼</h3><div class="number-pills" id="cold"></div>
+<p class="small">統計僅描述所選歷史期數的出現情形，不代表下一期開出機率較高或較低；賓果賓果各期開獎結果具隨機性。</p>
+</div>
+<div class="small" id="updated"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let baseDraws=[];
+const fmt=n=>String(n).padStart(2,'0');
+function normalize(rows){
+ return (rows||[]).map(r=>{
+  const nums=r.numbers||r.號碼||r.開獎號碼||r.balls||[];
+  const numbers=Array.isArray(nums)?nums.map(Number):String(nums).match(/\d{1,2}/g)?.map(Number)||[];
+  return {issue:String(r.issue??r.期別??r.drawNo??r.period??''),date:String(r.date??r.日期??r.drawDate??''),numbers:[...new Set(numbers)].filter(n=>n>=1&&n<=80).sort((a,b)=>a-b)};
+ }).filter(r=>r.issue&&r.numbers.length===20).sort((a,b)=>b.issue.localeCompare(a.issue,undefined,{numeric:true})).slice(0,500);
+}
+function render(rows){
+ const recent=rows.slice(0,10), host=$('draws');host.innerHTML='';
+ if(!recent.length){host.innerHTML='<div class="panel">目前沒有可顯示的開獎資料。可等待 GitHub Actions 更新，或使用「匯入 JSON / CSV」載入資料。</div>';renderStats([]);return;}
+ recent.forEach(d=>{
+  const card=document.createElement('section');card.className='draw-card';
+  const head=document.createElement('div');head.className='draw-head';
+  const issue=document.createElement('span');issue.textContent='第 '+d.issue+' 期';
+  const date=document.createElement('span');date.className='draw-date';date.textContent=d.date;
+  head.append(issue,date);card.append(head);
+  const grid=document.createElement('div');grid.className='ball-grid';const set=new Set(d.numbers);
+  for(let n=1;n<=80;n++){const ball=document.createElement('div');ball.className='ball'+(set.has(n)?' hit':'');ball.textContent=fmt(n);grid.append(ball);}
+  card.append(grid);host.append(card);
+ });
+ renderStats(recent);
+}
+function renderStats(rows){
+ const count=Array(81).fill(0);rows.forEach(d=>d.numbers.forEach(n=>count[n]++));
+ const sorted=Array.from({length:80},(_,i)=>i+1).sort((a,b)=>count[b]-count[a]||a-b);
+ const avg=rows.length?(rows.length*20/80).toFixed(1):'—';
+ $('summary').innerHTML=[['統計期數',rows.length+' 期'],['總開獎號碼',rows.length*20+' 個'],['單號平均出現',avg+' 次'],['最高出現次數',rows.length?Math.max(...count.slice(1))+' 次':'—']].map(x=>`<div class="stat">${x[0]}<strong>${x[1]}</strong></div>`).join('');
+ $('hot').innerHTML=sorted.slice(0,10).map(n=>`<span class="pill hot">${fmt(n)}（${count[n]}）</span>`).join('')||'—';
+ $('cold').innerHTML=sorted.slice(-10).reverse().map(n=>`<span class="pill cold">${fmt(n)}（${count[n]}）</span>`).join('')||'—';
+}
+async function load(){
+ $('status').textContent='正在讀取 data/draws.json…';
+ try{const url='./data/draws.json?t='+Date.now();const res=await fetch(url);if(!res.ok)throw new Error('HTTP '+res.status);const data=await res.json();baseDraws=normalize(data.draws||data);const local=JSON.parse(localStorage.getItem('bingo_local_draws')||'null');const rows=local?.length?normalize(local):baseDraws;render(rows);$('status').textContent=`載入完成：${rows.length} 期資料`;$('updated').textContent='資料更新時間：'+(data.updated_at||'資料檔未提供更新時間');}
+ catch(e){baseDraws=[];render([]);$('status').textContent='讀取失敗：'+e.message+'。請確認 Pages 已啟用且 data/draws.json 存在。';}
+}
+$('refresh').onclick=load;
+$('toggleImport').onclick=()=>$('importBox').hidden=!$('importBox').hidden;
+function parseCSV(s){
+ const lines=s.trim().split(/\r?\n/);return lines.slice(1).map(line=>{const p=line.split(',');return {issue:p[0],date:p[1],numbers:p.slice(2).join(',')};});
+}
+function importText(s){
+ let rows;try{rows=JSON.parse(s);}catch(e){rows=parseCSV(s);}
+ rows=normalize(rows);if(!rows.length)throw new Error('找不到有效資料。每期必須有期別及 20 個不重複號碼。');
+ localStorage.setItem('bingo_local_draws',JSON.stringify(rows));render(rows);$('status').textContent=`本機匯入成功：${rows.length} 期（僅此瀏覽器）`;
+}
+$('importPaste').onclick=()=>{try{importText($('paste').value);}catch(e){alert(e.message);}};
+$('upload').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{importText(await f.text());}catch(err){alert(err.message);}e.target.value='';};
+$('clearLocal').onclick=()=>{localStorage.removeItem('bingo_local_draws');load();};
+load();
+</script>
+</body></html>
